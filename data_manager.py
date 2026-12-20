@@ -533,6 +533,91 @@ class GitHubDataManager:
                 user_scores[username]["manual_adjustments"] += adjustment['points_change']
         
         return user_scores
+
+    def build_cumulative_standings(self, max_week=38):
+        """Build aggregate standings snapshots without returning prediction data.
+
+        This intentionally reuses the same scoring and missed-prediction rules as
+        ``calculate_user_scores`` while allowing the completed Week 38 to be
+        included even when the app's current-week setting is still 38.
+        """
+        if not isinstance(max_week, int) or isinstance(max_week, bool) or not 1 <= max_week <= 38:
+            raise ValueError("max_week must be an integer between 1 and 38")
+
+        users = self.config.get_users()
+        player_usernames = [username for username in users if username != "admin"]
+        cumulative_points = {username: 0 for username in player_usernames}
+
+        manual_adjustments = {username: 0 for username in player_usernames}
+        for adjustment in self.get_manual_adjustments():
+            username = adjustment.get("username")
+            if username in manual_adjustments:
+                manual_adjustments[username] += adjustment.get("points_change", 0)
+
+        standings_rows = []
+
+        for week in range(1, max_week + 1):
+            results = self.load_results(week)
+            predictions = self.load_predictions(week)
+            weekly_scores = {}
+
+            if results is not None and len(results) > 0 and predictions:
+                for username in player_usernames:
+                    if username not in predictions:
+                        continue
+
+                    user_data = predictions[username]
+                    if isinstance(user_data, dict) and "predictions" in user_data:
+                        user_predictions = user_data["predictions"]
+                    elif isinstance(user_data, list):
+                        user_predictions = user_data
+                    else:
+                        continue
+
+                    week_points = 0
+                    for i, result_row in results.iterrows():
+                        if i < len(user_predictions):
+                            week_points += self.calculate_points(user_predictions[i], result_row)
+                    weekly_scores[username] = week_points
+
+            # Match the leaderboard rule: a player who did not submit receives
+            # the lowest score earned by someone who did submit that week.
+            worst_score = min(weekly_scores.values()) if weekly_scores else 0
+            applied_weekly_scores = {}
+            for username in player_usernames:
+                week_points = weekly_scores.get(username, worst_score)
+                applied_weekly_scores[username] = week_points
+                cumulative_points[username] += week_points
+
+            ranked_usernames = sorted(
+                player_usernames,
+                key=lambda username: cumulative_points[username] + manual_adjustments[username],
+                reverse=True,
+            )
+
+            for position, username in enumerate(ranked_usernames, start=1):
+                standings_rows.append({
+                    "Gameweek": week,
+                    "Position": position,
+                    "Player": users[username].get("display_name", username),
+                    "Week_Points": applied_weekly_scores[username],
+                    "Cumulative_Points": cumulative_points[username],
+                    "Manual_Adjustments": manual_adjustments[username],
+                    "Total_Points": cumulative_points[username] + manual_adjustments[username],
+                })
+
+        return pd.DataFrame(
+            standings_rows,
+            columns=[
+                "Gameweek",
+                "Position",
+                "Player",
+                "Week_Points",
+                "Cumulative_Points",
+                "Manual_Adjustments",
+                "Total_Points",
+            ],
+        )
     
     def export_predictions_to_excel(self, week_num):
         """Export all predictions for a week to an Excel file"""
