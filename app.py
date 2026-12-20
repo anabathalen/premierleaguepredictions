@@ -135,6 +135,9 @@ def admin_page():
     st.markdown("### Prediction Export")
     prediction_export_panel()
 
+    st.markdown("### Standings Export")
+    standings_export_panel()
+
     st.markdown("### Front Page Settings")
     front_page_management_panel()
 
@@ -721,6 +724,51 @@ def prediction_export_panel():
                 predictions = data_manager.load_predictions(week)
                 user_count = len([u for u in predictions.keys() if u != "admin"])
                 st.write(f"Week {week}: {user_count} predictions")
+
+def standings_export_panel():
+    """Admin-only aggregate standings export for all 38 gameweeks."""
+    current_user = auth_manager.get_current_user()
+    username = current_user.get("username")
+    is_current_admin = bool(username) and config_manager.is_admin(username)
+
+    if not auth_manager.require_login() or not is_current_admin:
+        st.session_state.pop("cumulative_standings_csv", None)
+        st.error("Administrator access is required for this export.")
+        return
+
+    with st.expander("🏅 Export Cumulative Standings"):
+        st.write(
+            "Creates an aggregate CSV for Gameweeks 1–38 using the same scoring "
+            "and missed-prediction rules as the leaderboard. Predictions and "
+            "encryption details are never included."
+        )
+
+        if st.button("Prepare Standings CSV", key="prepare_standings_csv"):
+            try:
+                with st.spinner("Calculating all 38 gameweeks..."):
+                    standings = data_manager.build_cumulative_standings(max_week=38)
+
+                if standings.empty:
+                    st.warning("No player standings were found.")
+                    st.session_state.pop("cumulative_standings_csv", None)
+                else:
+                    st.session_state["cumulative_standings_csv"] = standings.to_csv(index=False)
+                    st.success(
+                        f"Standings ready: {len(standings)} aggregate rows across 38 gameweeks."
+                    )
+            except Exception:
+                st.session_state.pop("cumulative_standings_csv", None)
+                st.error("The standings export could not be generated. Please check the app logs.")
+
+        standings_csv = st.session_state.get("cumulative_standings_csv")
+        if standings_csv:
+            st.download_button(
+                label="Download Cumulative Standings CSV",
+                data=standings_csv,
+                file_name="cumulative_standings_gw1-38.csv",
+                mime="text/csv",
+                key="download_standings_csv",
+            )
 
 def front_page_management_panel():
     """Admin panel to manage front page message"""
