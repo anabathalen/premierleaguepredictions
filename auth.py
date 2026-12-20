@@ -70,6 +70,8 @@ class AuthManager:
             del st.session_state.user
         if "logged_in" in st.session_state:
             del st.session_state.logged_in
+        # Do not retain a generated admin-only export after the session ends.
+        st.session_state.pop("cumulative_standings_csv", None)
         st.rerun()
     
     def require_login(self):
